@@ -1,6 +1,8 @@
 import asyncio
 import logging
 
+from zoneinfo import ZoneInfo
+
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram import Bot, Dispatcher
@@ -20,6 +22,9 @@ from handlers.start import start_router
 from handlers.admin import admin_router
 from handlers.convert import convert_router
 
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from tasks.backup_db import backup_database
 
 def initialize_logging():
     logging.basicConfig(level=logging.INFO)
@@ -64,10 +69,27 @@ async def main():
 
     convert_router.message.middleware(RateLimitMiddleware(limit=int(config['rate_limit']['TIME_LIMIT'])))
     convert_router.callback_query.middleware(RateLimitMiddleware(limit=int(config['rate_limit']['TIME_LIMIT'])))  
+    # tasks
+    scheduler = AsyncIOScheduler()
 
+    trigger = CronTrigger(
+        hour=config['db_backup']['CRON'].split()[0],
+        minute=config['db_backup']['CRON'].split()[1],
+        timezone=ZoneInfo(config['db_backup']['TIMEZONE'])
+    )
+    scheduler.add_job(
+        backup_database,
+        trigger=trigger,
+        kwargs={
+            "bot": bot,
+            "owner_id": config['bot']['OWNER_ID'],
+            "database_url": config['database']['ADDRESS']
+        },
+    )
     # start polling
     #‌TODO:‌proxy usage
     try:
+        scheduler.start()
         await dp.start_polling(bot)
     except KeyboardInterrupt:
         logging.info("[!] Pooling stopped.")
